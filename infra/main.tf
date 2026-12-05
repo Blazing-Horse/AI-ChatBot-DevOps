@@ -317,7 +317,7 @@ resource "azurerm_monitor_scheduled_query_rules_alert_v2" "alert" {
   description          = "More than 5% chat requests failed in 5 minutes"
   criteria {
     query = <<-QUERY
-    request
+    requests
     | summarize total = count(), failed = countif(success == false)
     | extend failure_rate = iff(total == 0, 0.0, 100.0 * failed / total)
     | project failure_rate
