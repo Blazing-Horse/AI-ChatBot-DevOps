@@ -274,7 +274,7 @@ resource "azurerm_container_app" "main" {
       }
       env {
         name  = "MODEL_DEPLOYMENT_NAME"
-        value = var.model_name
+        value = azurerm_cognitive_deployment.app.name
       }
       env {
         name  = "COSMOS_ENDPOINT"
