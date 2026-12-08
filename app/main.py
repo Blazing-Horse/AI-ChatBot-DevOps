@@ -1,13 +1,15 @@
-"""The chat API: POST /chat, GET /history/{session_id}, GET /health."""
+"""The chat API: POST /chat, GET /history/{session_id}, GET /health, GET /metrics."""
 
 import re
+import time
 
 from fastapi import FastAPI, Request
 from fastapi.exceptions import RequestValidationError
 from fastapi.middleware.cors import CORSMiddleware
-from fastapi.responses import JSONResponse
+from fastapi.responses import JSONResponse, Response
 from pydantic import BaseModel, Field
 
+from app import metrics
 from app.config import Settings, load_settings
 from app.memory import CosmosMemoryStore, InMemoryMemoryStore, MemoryStore
 from app.model_client import (
@@ -87,8 +89,12 @@ def create_app(
             logger.warning("Could not load history from the memory store.")
             return {"messages": []}
 
-    @app.post("/chat", response_model=ChatResponse)
-    def chat(body: ChatRequest):
+    @app.get("/metrics")
+    def metrics_page() -> Response:
+        body, content_type = metrics.render()
+        return Response(content=body, media_type=content_type)
+
+    def answer(body: ChatRequest):
         text = body.message.strip()
         if not text:
             return JSONResponse(status_code=400, content={"error": "Invalid input."})
@@ -102,14 +108,17 @@ def create_app(
         try:
             result = model.reply(past, text)
         except ModelBusyError:
+            metrics.record_model_error()
             return JSONResponse(status_code=429, content={"error": "Busy, try again in a moment."})
         except ContentBlockedError:
             logger.warning("Content filter blocked a message.")
             return ChatResponse(reply=REFUSAL)
         except ModelUnavailableError:
+            metrics.record_model_error()
             return JSONResponse(status_code=503, content={"error": "Model unavailable, try again."})
 
         record_tokens(result.total_tokens)
+        metrics.record_chat_tokens(result.total_tokens)
         try:
             memory.save_message(body.sessionId, "user", text)
             memory.save_message(body.sessionId, "assistant", result.text)
@@ -117,6 +126,14 @@ def create_app(
             logger.warning("Could not save messages to the memory store.")
 
         return ChatResponse(reply=result.text)
+
+    @app.post("/chat", response_model=ChatResponse)
+    def chat(body: ChatRequest):
+        start = time.perf_counter()
+        response = answer(body)
+        status = "error" if isinstance(response, JSONResponse) else "ok"
+        metrics.record_chat(status, time.perf_counter() - start)
+        return response
 
     return app
 
